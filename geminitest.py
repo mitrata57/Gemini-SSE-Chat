@@ -4,12 +4,27 @@ from dotenv import load_dotenv
 from google import genai 
 from flask_cors import CORS
 from google.genai import errors
+from flask_sqlalchemy import SQLAlchemy
+from flask_migrate import Migrate
 
 load_dotenv()
 api_key = os.getenv("GEMINI_API")
 client = genai.Client(api_key=api_key)
 
 app = Flask(__name__)
+app.config["SQLALCHEMY_DATABASE_URI"] = (
+    f"postgresql+psycopg://{os.getenv('DB_USER')}:"
+    f"{os.getenv('DB_PASSWORD')}@"
+    f"{os.getenv('DB_HOST')}:"
+    f"{os.getenv('DB_PORT')}/"
+    f"{os.getenv('DB_NAME')}"
+)
+
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+
+db = SQLAlchemy(app)
+migrate = Migrate(app, db)
+
 CORS(app)
 
 models = [
