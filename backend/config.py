@@ -12,5 +12,5 @@ class Config:
         f"{os.getenv('DB_PORT')}/"
         f"{os.getenv('DB_NAME')}"
     )
-
+    JWT_SECRET_KEY = os.getenv("JWT_KEY")
     SQLALCHEMY_TRACK_MODIFICATIONS = False

@@ -1,10 +1,82 @@
 import os
-
-from flask import Blueprint, request, Response, stream_with_context
+from flask import Blueprint, jsonify , request, Response, stream_with_context
 from google import genai
 from google.genai import errors
+from werkzeug.security import generate_password_hash, check_password_hash
+from flask_jwt_extended import create_access_token , jwt_required, get_jwt_identity
+from .models import User
+from .extensions import db
+
 
 main = Blueprint("main", __name__)
+
+@main.route("/signup", methods=["POST"])
+def signup():
+    data = request.get_json()
+    if not data:
+        return jsonify({"error":"Invalid Request"}),400
+    
+    username = data.get("username", "").strip()
+    password = data.get("password", "")
+
+    if not username or not password:
+        return jsonify({"error": "Username and password are required"}), 400
+
+    existing_user = User.query.filter_by(username=username).first()
+
+    if existing_user:
+        return jsonify({"error": "Username already exists"}), 409
+
+    hashed_password = generate_password_hash(password)
+
+    new_user = User(
+        username=username,
+        password_hash=hashed_password
+    )
+    try:
+        db.session.add(new_user)
+        db.session.commit()
+
+        access_token = create_access_token(
+            identity=str(new_user.id)
+        )
+
+        return jsonify({
+            "message": "Account created successfully",
+            "access_token": access_token,
+            "username": new_user.username
+        }), 201
+
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Could not create account"}), 500
+        
+@main.route("/login", methods=["POST"])
+def login():
+
+    data = request.get_json()
+
+    if not data:
+        return jsonify({"error": "Invalid request"}), 400
+
+    username = data.get("username", "").strip()
+    password = data.get("password", "")
+
+    if not username or not password:
+        return jsonify({"error": "Username and password are required"}), 400
+
+    user = User.query.filter_by(username=username).first()
+
+    if not user or not check_password_hash(user.password_hash, password):
+        return jsonify({"error": "Invalid username or password"}), 401
+
+    access_token = create_access_token(identity=str(user.id))
+
+    return jsonify({
+        "message": "Login successful",
+        "access_token": access_token,
+        "username": user.username
+    }), 200
 
 # Initialize Gemini
 api_key = os.getenv("GEMINI_API")
@@ -18,6 +90,7 @@ models = [
 
 
 @main.route("/ask", methods=["POST"])
+@jwt_required()
 def ask_gem():
 
     data = request.get_json()
