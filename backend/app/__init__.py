@@ -8,7 +8,11 @@ def create_app():
     app = Flask(__name__)
 
     app.config.from_object(Config)
-    CORS(app)
+    CORS(
+        app,
+        supports_credentials=True, # Allows browsers to include cookies in cross-origin requests.
+        origins=["http://localhost:5173"]
+    )
     db.init_app(app)
     jwt.init_app(app)
 

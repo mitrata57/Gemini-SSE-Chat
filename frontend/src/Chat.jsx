@@ -1,0 +1,197 @@
+
+import { useState , useRef , useEffect} from "react";
+import "./App.css";
+
+function Chat({token , onLogout}) {
+  const [prompt, setPrompt] = useState("");
+  const [messages, setMessages] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const messagesEndRef = useRef(null);
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({
+      behavior: "smooth"
+    });
+  }, [messages]); 
+  const sendMessage = async (e) => {
+    e.preventDefault();
+
+    if (!prompt.trim()) return;
+
+    const userPrompt = prompt;
+    setIsLoading(true);
+    setMessages((prev) => [
+      ...prev,
+      { role: "user", text: userPrompt },
+      { role: "assistant", text: "" }
+    ]);
+
+    setPrompt("");
+
+    try {
+      const response = await fetch("http://localhost:5000/ask", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${token}`
+        },
+        body: JSON.stringify({ prompt: userPrompt })
+      });
+
+      if (!response.ok) {
+        throw new Error("Backend request failed");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+
+      let buffer = "";
+
+      // Add received text to the latest assistant message
+      const appendText = (text) => {
+        setMessages((prev) => {
+          const updated = [...prev];
+          const lastIndex = updated.length - 1;
+
+          updated[lastIndex] = {
+            ...updated[lastIndex],
+            text: updated[lastIndex].text + text
+          };
+
+          return updated;
+        });
+      };
+
+      // Extract actual text from an SSE event
+      const processEvent = (event) => {
+        const text = event
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith("data:"))
+          .map((line) => line.slice(5).replace(/^ /, ""))
+          .join("\n");
+
+        if (text) {
+          appendText(text);
+        }
+      };
+
+      // Read the response progressively
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value) {
+          console.log(
+            "Received at:",
+            new Date().toLocaleTimeString(),
+            "Bytes:",
+            value.length
+          );
+        }
+        buffer += decoder.decode(value || new Uint8Array(), {
+          stream: !done
+        });
+
+        let boundary;
+
+        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+          const event = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+
+          processEvent(event);
+        }
+
+        if (done) break;
+      }
+
+      // Process any remaining data
+      if (buffer.trim()) {
+        processEvent(buffer);
+      }
+
+    } catch (error) {
+      console.error("Error:", error);
+
+      setMessages((prev) => {
+        const updated = [...prev];
+        const lastIndex = updated.length - 1;
+
+        updated[lastIndex] = {
+          ...updated[lastIndex],
+          text: "Something went wrong. Please try again."
+        };
+
+        return updated;
+      });
+
+    } finally {
+      setIsLoading(false);
+    }
+  };
+  const startNewChat = () => {
+    setMessages([]);
+    setPrompt("");
+  };
+  return (
+    <div className="app">
+      <header>
+        <h1>All Rounder</h1>
+        
+        <button
+          onClick={startNewChat}
+          disabled={isLoading}
+        >
+          + New Chat
+        </button>
+        <button
+            onClick={onLogout}
+            disabled={isLoading}
+            >
+            Logout
+        </button>
+      </header>
+
+      <main className="chat-container">
+        <div className="messages">
+          {messages.length === 0 && (
+            <p className="welcome">
+              Hello! Ask me anything.
+            </p>
+          )}
+
+          {messages.map((message, index) => (
+            <div
+              key={index}
+              className={`message ${message.role}`}
+            >
+              <strong>
+                {message.role === "user" ? "You" : "AI"}
+              </strong>
+
+              <p>
+                {message.text ||
+                  (message.role === "assistant" && isLoading
+                    ? "Thinking..."
+                    : "")}
+              </p>
+            </div>
+          ))}
+          <div ref={messagesEndRef} />
+        </div>
+
+        <form className="input-area" onSubmit={sendMessage}>
+          <input
+            type="text"
+            placeholder="Ask something..."
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+            disabled={isLoading}
+          />
+
+          <button type="submit" disabled={isLoading}>
+            {isLoading ? "Generating..." : "Send"}
+          </button>
+        </form>
+      </main>
+    </div>
+  );
+}
+
+export default Chat;

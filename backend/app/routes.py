@@ -3,10 +3,11 @@ from flask import Blueprint, jsonify , request, Response, stream_with_context
 from google import genai
 from google.genai import errors
 from werkzeug.security import generate_password_hash, check_password_hash
-from flask_jwt_extended import create_access_token , jwt_required, get_jwt_identity
+from flask_jwt_extended import create_access_token ,create_refresh_token, jwt_required, get_jwt_identity
 from .models import User
 from .extensions import db
-
+from .models import User, Conversation
+from flask_jwt_extended import set_refresh_cookies
 
 main = Blueprint("main", __name__)
 
@@ -40,13 +41,18 @@ def signup():
         access_token = create_access_token(
             identity=str(new_user.id)
         )
+        refresh_token = create_refresh_token(
+            identity =str(new_user.id)
+        )
 
-        return jsonify({
+        response = jsonify({
             "message": "Account created successfully",
             "access_token": access_token,
             "username": new_user.username
-        }), 201
-
+        })
+        set_refresh_cookies(response, refresh_token)
+        return response , 201
+    
     except Exception:
         db.session.rollback()
         return jsonify({"error": "Could not create account"}), 500
@@ -71,12 +77,31 @@ def login():
         return jsonify({"error": "Invalid username or password"}), 401
 
     access_token = create_access_token(identity=str(user.id))
+    refresh_token = create_refresh_token(identity =str(user.id))
 
-    return jsonify({
-        "message": "Login successful",
-        "access_token": access_token,
-        "username": user.username
-    }), 200
+    response = jsonify({
+                "message": "Login Successful",
+                "access_token": access_token,
+                "username": user.username
+                })
+    set_refresh_cookies(response, refresh_token)
+    
+    return response , 200
+
+
+@main.route("/refresh", methods=["POST"])
+@jwt_required(refresh=True)
+def gen_ref_token():
+    user_id = int(get_jwt_identity())
+    new_access_token = create_access_token(identity=str(user_id))
+    new_refresh_token = create_refresh_token(identity=str(user_id))
+
+    response = jsonify({
+                "message":"Refreshed Tokens",
+                "access_token": new_access_token,
+            })
+    set_refresh_cookies(response,new_refresh_token)
+    return response
 
 # Initialize Gemini
 api_key = os.getenv("GEMINI_API")
@@ -87,7 +112,6 @@ models = [
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash"
 ]
-
 
 @main.route("/ask", methods=["POST"])
 @jwt_required()
@@ -172,3 +196,45 @@ def ask_gem():
             "Cache-Control": "no-cache",
         }
     )
+
+@main.route("/conversations",methods=["POST"])
+@jwt_required()
+def create_conversation():
+
+    user_id = int(get_jwt_identity())
+
+    new_conversation = Conversation(
+        user_id=user_id,
+        title="New Chat"
+    )
+
+    db.session.add(new_conversation)
+    db.session.commit()
+
+    return jsonify({
+        "message": "Conversation created successfully",
+        "conversation_id": new_conversation.id,
+        "title": new_conversation.title
+    }), 201
+
+@main.route("/conversations", methods=["GET"])
+@jwt_required()
+def get_conversations():
+
+    user_id = int(get_jwt_identity())
+
+    conversations = Conversation.query.filter_by(
+        user_id=user_id
+    ).order_by(
+        Conversation.updated_at.desc()
+    ).all()
+
+    return jsonify([
+        {
+            "id": conversation.id,
+            "title": conversation.title,
+            "created_at": conversation.created_at.isoformat(),
+            "updated_at": conversation.updated_at.isoformat()
+        }
+        for conversation in conversations
+    ]), 200
