@@ -1,17 +1,36 @@
 
-import { useState , useRef , useEffect} from "react";
+import { useState, useRef, useEffect } from "react";
 import "./App.css";
+import { logoutUser } from "./utils/auth";
 
-function Chat({token , onLogout}) {
+function Chat({ token, onLogout }) {
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
   const messagesEndRef = useRef(null);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
       behavior: "smooth"
     });
-  }, [messages]); 
+  }, [messages]);
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+
+    try {
+      await logoutUser();
+      onLogout();
+    } catch (error) {
+      console.error("Logout error:", error);
+      alert("Logout failed. Please try again.");
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
+
   const sendMessage = async (e) => {
     e.preventDefault();
 
@@ -19,6 +38,7 @@ function Chat({token , onLogout}) {
 
     const userPrompt = prompt;
     setIsLoading(true);
+
     setMessages((prev) => [
       ...prev,
       { role: "user", text: userPrompt },
@@ -46,7 +66,6 @@ function Chat({token , onLogout}) {
 
       let buffer = "";
 
-      // Add received text to the latest assistant message
       const appendText = (text) => {
         setMessages((prev) => {
           const updated = [...prev];
@@ -61,7 +80,6 @@ function Chat({token , onLogout}) {
         });
       };
 
-      // Extract actual text from an SSE event
       const processEvent = (event) => {
         const text = event
           .split(/\r?\n/)
@@ -74,9 +92,9 @@ function Chat({token , onLogout}) {
         }
       };
 
-      // Read the response progressively
       while (true) {
         const { done, value } = await reader.read();
+
         if (value) {
           console.log(
             "Received at:",
@@ -85,6 +103,7 @@ function Chat({token , onLogout}) {
             value.length
           );
         }
+
         buffer += decoder.decode(value || new Uint8Array(), {
           stream: !done
         });
@@ -101,7 +120,6 @@ function Chat({token , onLogout}) {
         if (done) break;
       }
 
-      // Process any remaining data
       if (buffer.trim()) {
         processEvent(buffer);
       }
@@ -125,26 +143,29 @@ function Chat({token , onLogout}) {
       setIsLoading(false);
     }
   };
+
   const startNewChat = () => {
     setMessages([]);
     setPrompt("");
   };
+
   return (
     <div className="app">
       <header>
         <h1>All Rounder</h1>
-        
+
         <button
           onClick={startNewChat}
-          disabled={isLoading}
+          disabled={isLoading || isLoggingOut}
         >
           + New Chat
         </button>
+
         <button
-            onClick={onLogout}
-            disabled={isLoading}
-            >
-            Logout
+          onClick={handleLogout}
+          disabled={isLoading || isLoggingOut}
+        >
+          {isLoggingOut ? "Logging out..." : "Logout"}
         </button>
       </header>
 
@@ -173,6 +194,7 @@ function Chat({token , onLogout}) {
               </p>
             </div>
           ))}
+
           <div ref={messagesEndRef} />
         </div>
 
@@ -182,10 +204,13 @@ function Chat({token , onLogout}) {
             placeholder="Ask something..."
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            disabled={isLoading}
+            disabled={isLoading || isLoggingOut}
           />
 
-          <button type="submit" disabled={isLoading}>
+          <button
+            type="submit"
+            disabled={isLoading || isLoggingOut}
+          >
             {isLoading ? "Generating..." : "Send"}
           </button>
         </form>

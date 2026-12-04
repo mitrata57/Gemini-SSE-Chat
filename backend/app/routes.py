@@ -3,11 +3,12 @@ from flask import Blueprint, jsonify , request, Response, stream_with_context
 from google import genai
 from google.genai import errors
 from werkzeug.security import generate_password_hash, check_password_hash
-from flask_jwt_extended import create_access_token ,create_refresh_token, jwt_required, get_jwt_identity
-from .models import User
+from flask_jwt_extended import( create_access_token ,
+                               create_refresh_token, jwt_required, get_jwt_identity ,
+                               set_refresh_cookies, get_jwt , unset_jwt_cookies )
 from .extensions import db
-from .models import User, Conversation
-from flask_jwt_extended import set_refresh_cookies
+from .models import User, Conversation , TokenBlocklist
+from sqlalchemy.dialects.postgresql import insert
 
 main = Blueprint("main", __name__)
 
@@ -89,19 +90,71 @@ def login():
     return response , 200
 
 
+
+@main.route("/logout", methods=["POST"])
+@jwt_required(refresh=True)
+def logout():
+
+    jwt_data = get_jwt()
+    jti = jwt_data["jti"]
+
+    revoked_token = TokenBlocklist(jti=jti)
+
+    db.session.add(revoked_token)
+    db.session.commit()
+
+    response = jsonify({
+        "message": "Successfully logged out"
+    })
+
+    unset_jwt_cookies(response)
+
+    return response, 200
+
+
+
 @main.route("/refresh", methods=["POST"])
 @jwt_required(refresh=True)
 def gen_ref_token():
+
+    # Get the current refresh token's information
+    jwt_data = get_jwt()
+    old_jti = jwt_data["jti"]
     user_id = int(get_jwt_identity())
+
+    # Generate new tokens
     new_access_token = create_access_token(identity=str(user_id))
     new_refresh_token = create_refresh_token(identity=str(user_id))
 
+    # Atomically revoke the old refresh token
+    statement = (
+        insert(TokenBlocklist)
+        .values(jti=old_jti)
+        .on_conflict_do_nothing(index_elements=["jti"])
+        .returning(TokenBlocklist.id)
+    )
+
+    claimed_id = db.session.execute(statement).scalar_one_or_none()
+
+    # If the old token was already used, reject the request
+    if claimed_id is None:
+        db.session.rollback()
+        return jsonify({
+            "message": "Refresh token has already been used"
+        }), 401
+
+    # Save the revoked token
+    db.session.commit()
+
+    # Send the new access token and refresh cookie
     response = jsonify({
-                "message":"Refreshed Tokens",
-                "access_token": new_access_token,
-            })
-    set_refresh_cookies(response,new_refresh_token)
-    return response
+        "message": "Refreshed Tokens",
+        "access_token": new_access_token
+    })
+
+    set_refresh_cookies(response, new_refresh_token)
+
+    return response, 200
 
 # Initialize Gemini
 api_key = os.getenv("GEMINI_API")
