@@ -10,6 +10,7 @@ function Chat({ token, onLogout }) {
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const messagesEndRef = useRef(null);
+  const [conversationId, setConversationId] = useState(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
@@ -48,13 +49,39 @@ function Chat({ token, onLogout }) {
     setPrompt("");
 
     try {
+      let currentConversationId = conversationId;
+
+      if (!currentConversationId) {
+        const conversationResponse = await fetch(
+          "http://localhost:5000/conversations",
+          {
+            method: "POST",
+            headers: {
+              "Authorization": `Bearer ${token}`
+            }
+          }
+        );
+
+        if (!conversationResponse.ok) {
+          throw new Error("Could not create conversation");
+        }
+
+        const conversationData = await conversationResponse.json();
+
+        currentConversationId = conversationData.conversation_id;
+
+        setConversationId(currentConversationId);
+      }
       const response = await fetch("http://localhost:5000/ask", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "Authorization": `Bearer ${token}`
         },
-        body: JSON.stringify({ prompt: userPrompt })
+        body: JSON.stringify({
+          prompt: userPrompt,
+          conversation_id: currentConversationId
+        })
       });
 
       if (!response.ok) {
@@ -147,6 +174,7 @@ function Chat({ token, onLogout }) {
   const startNewChat = () => {
     setMessages([]);
     setPrompt("");
+    setConversationId(null);
   };
 
   return (
