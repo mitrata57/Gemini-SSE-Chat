@@ -250,7 +250,7 @@ def ask_gem():
         }
     )
 
-@main.route("/conversations",methods=["POST"])
+@main.route("/conversations", methods=["POST"])
 @jwt_required()
 def create_conversation():
 
@@ -261,14 +261,22 @@ def create_conversation():
         title="New Chat"
     )
 
-    db.session.add(new_conversation)
-    db.session.commit()
+    try:
+        db.session.add(new_conversation)
+        db.session.commit()
 
-    return jsonify({
-        "message": "Conversation created successfully",
-        "conversation_id": new_conversation.id,
-        "title": new_conversation.title
-    }), 201
+        return jsonify({
+            "message": "Conversation created successfully",
+            "conversation_id": new_conversation.id,
+            "title": new_conversation.title
+        }), 201
+
+    except Exception:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "Could not create conversation"
+        }), 500
 
 @main.route("/conversations", methods=["GET"])
 @jwt_required()
