@@ -1,4 +1,3 @@
-
 import { useState, useRef, useEffect } from "react";
 import "./App.css";
 import { logoutUser } from "./utils/auth";
@@ -72,6 +71,7 @@ function Chat({ token, onLogout }) {
 
         setConversationId(currentConversationId);
       }
+
       const response = await fetch("http://localhost:5000/ask", {
         method: "POST",
         headers: {
@@ -237,7 +237,7 @@ function Chat({ token, onLogout }) {
 
           <button
             type="submit"
-            disabled={isLoading || isLoggingOut}
+            disabled={isLoading || isLoggingOut || !prompt.trim()}
           >
             {isLoading ? "Generating..." : "Send"}
           </button>
