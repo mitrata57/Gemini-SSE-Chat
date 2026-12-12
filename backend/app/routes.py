@@ -7,7 +7,7 @@ from flask_jwt_extended import( create_access_token ,
                                create_refresh_token, jwt_required, get_jwt_identity ,
                                set_refresh_cookies, get_jwt , unset_jwt_cookies )
 from .extensions import db
-from .models import User, Conversation , TokenBlocklist
+from .models import User, Conversation , TokenBlocklist , Message
 from sqlalchemy.dialects.postgresql import insert
 
 main = Blueprint("main", __name__)
@@ -172,11 +172,48 @@ def ask_gem():
 
     data = request.get_json()
 
-    if not data or not data.get("prompt", "").strip():
-        return {"error": "Prompt is required"}, 400
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request body"}), 400
 
-    prompt = data["prompt"].strip()
+    prompt = data.get("prompt")
 
+    if not isinstance(prompt, str) or not prompt.strip():
+        return jsonify({"error": "Prompt is required"}), 400
+
+    prompt = prompt.strip()
+
+    conversation_id = data.get("conversation_id")
+
+    try:
+        conversation_id = int(conversation_id)
+    except (ValueError, TypeError):
+        return jsonify({"error": "Invalid conversation ID"}), 400
+
+    if conversation_id <= 0:
+        return jsonify({"error": "Invalid conversation ID"}), 400
+
+    user_id = int(get_jwt_identity())
+
+    conversation = Conversation.query.filter_by(
+        id=conversation_id,
+        user_id=user_id
+    ).first()
+
+    if conversation is None:
+        return jsonify({"error": "Conversation not found"}), 404
+
+    new_message = Message(
+        conversation_id=conversation_id,
+        role="user",
+        content=prompt
+    )
+    try:
+        db.session.add(new_message)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Could not save message"}), 500
+    
     def generate():
 
         for model_name in models:
