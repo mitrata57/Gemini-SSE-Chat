@@ -1,28 +1,45 @@
+
 import os
-from flask import Blueprint, jsonify , request, Response, stream_with_context
+
+from flask import Blueprint, jsonify, request, Response, stream_with_context
 from google import genai
 from google.genai import errors
 from werkzeug.security import generate_password_hash, check_password_hash
-from flask_jwt_extended import( create_access_token ,
-                               create_refresh_token, jwt_required, get_jwt_identity ,
-                               set_refresh_cookies, get_jwt , unset_jwt_cookies )
-from .extensions import db
-from .models import User, Conversation , TokenBlocklist , Message
+from flask_jwt_extended import (
+    create_access_token,
+    create_refresh_token,
+    jwt_required,
+    get_jwt_identity,
+    set_refresh_cookies,
+    get_jwt,
+    unset_jwt_cookies
+)
 from sqlalchemy.dialects.postgresql import insert
+
+from .extensions import db
+from .models import User, Conversation, TokenBlocklist, Message
+
 
 main = Blueprint("main", __name__)
 
+
+# SIGNUP
+
 @main.route("/signup", methods=["POST"])
 def signup():
+
     data = request.get_json()
-    if not data:
-        return jsonify({"error":"Invalid Request"}),400
-    
+
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request"}), 400
+
     username = data.get("username", "").strip()
     password = data.get("password", "")
 
     if not username or not password:
-        return jsonify({"error": "Username and password are required"}), 400
+        return jsonify({
+            "error": "Username and password are required"
+        }), 400
 
     existing_user = User.query.filter_by(username=username).first()
 
@@ -35,6 +52,7 @@ def signup():
         username=username,
         password_hash=hashed_password
     )
+
     try:
         db.session.add(new_user)
         db.session.commit()
@@ -42,8 +60,9 @@ def signup():
         access_token = create_access_token(
             identity=str(new_user.id)
         )
+
         refresh_token = create_refresh_token(
-            identity =str(new_user.id)
+            identity=str(new_user.id)
         )
 
         response = jsonify({
@@ -51,45 +70,59 @@ def signup():
             "access_token": access_token,
             "username": new_user.username
         })
+
         set_refresh_cookies(response, refresh_token)
-        return response , 201
-    
+
+        return response, 201
+
     except Exception:
         db.session.rollback()
-        return jsonify({"error": "Could not create account"}), 500
-        
+
+        return jsonify({
+            "error": "Could not create account"
+        }), 500
+
+
+# LOGIN
+
 @main.route("/login", methods=["POST"])
 def login():
 
     data = request.get_json()
 
-    if not data:
+    if not isinstance(data, dict):
         return jsonify({"error": "Invalid request"}), 400
 
     username = data.get("username", "").strip()
     password = data.get("password", "")
 
     if not username or not password:
-        return jsonify({"error": "Username and password are required"}), 400
+        return jsonify({
+            "error": "Username and password are required"
+        }), 400
 
     user = User.query.filter_by(username=username).first()
 
     if not user or not check_password_hash(user.password_hash, password):
-        return jsonify({"error": "Invalid username or password"}), 401
+        return jsonify({
+            "error": "Invalid username or password"
+        }), 401
 
     access_token = create_access_token(identity=str(user.id))
-    refresh_token = create_refresh_token(identity =str(user.id))
+    refresh_token = create_refresh_token(identity=str(user.id))
 
     response = jsonify({
-                "message": "Login Successful",
-                "access_token": access_token,
-                "username": user.username
-                })
+        "message": "Login Successful",
+        "access_token": access_token,
+        "username": user.username
+    })
+
     set_refresh_cookies(response, refresh_token)
-    
-    return response , 200
+
+    return response, 200
 
 
+#  LOGOUT 
 
 @main.route("/logout", methods=["POST"])
 @jwt_required(refresh=True)
@@ -100,33 +133,39 @@ def logout():
 
     revoked_token = TokenBlocklist(jti=jti)
 
-    db.session.add(revoked_token)
-    db.session.commit()
+    try:
+        db.session.add(revoked_token)
+        db.session.commit()
 
-    response = jsonify({
-        "message": "Successfully logged out"
-    })
+        response = jsonify({
+            "message": "Successfully logged out"
+        })
 
-    unset_jwt_cookies(response)
+        unset_jwt_cookies(response)
 
-    return response, 200
+        return response, 200
+
+    except Exception:
+        db.session.rollback()
+
+        return jsonify({
+            "error": "Could not log out"
+        }), 500
 
 
+# REFRESH TOKEN 
 
 @main.route("/refresh", methods=["POST"])
 @jwt_required(refresh=True)
 def gen_ref_token():
 
-    # Get the current refresh token's information
     jwt_data = get_jwt()
     old_jti = jwt_data["jti"]
     user_id = int(get_jwt_identity())
 
-    # Generate new tokens
     new_access_token = create_access_token(identity=str(user_id))
     new_refresh_token = create_refresh_token(identity=str(user_id))
 
-    # Atomically revoke the old refresh token
     statement = (
         insert(TokenBlocklist)
         .values(jti=old_jti)
@@ -134,37 +173,47 @@ def gen_ref_token():
         .returning(TokenBlocklist.id)
     )
 
-    claimed_id = db.session.execute(statement).scalar_one_or_none()
+    try:
+        claimed_id = db.session.execute(statement).scalar_one_or_none()
 
-    # If the old token was already used, reject the request
-    if claimed_id is None:
+        if claimed_id is None:
+            db.session.rollback()
+
+            return jsonify({
+                "message": "Refresh token has already been used"
+            }), 401
+
+        db.session.commit()
+
+        response = jsonify({
+            "message": "Refreshed Tokens",
+            "access_token": new_access_token
+        })
+
+        set_refresh_cookies(response, new_refresh_token)
+
+        return response, 200
+
+    except Exception:
         db.session.rollback()
+
         return jsonify({
-            "message": "Refresh token has already been used"
-        }), 401
+            "error": "Could not refresh tokens"
+        }), 500
 
-    # Save the revoked token
-    db.session.commit()
 
-    # Send the new access token and refresh cookie
-    response = jsonify({
-        "message": "Refreshed Tokens",
-        "access_token": new_access_token
-    })
+# GEMINI CONFIGURATION 
 
-    set_refresh_cookies(response, new_refresh_token)
-
-    return response, 200
-
-# Initialize Gemini
 api_key = os.getenv("GEMINI_API")
 client = genai.Client(api_key=api_key)
 
-# Available Gemini models
 models = [
     "gemini-3.5-flash-lite",
     "gemini-3.8-flash"
 ]
+
+
+#  ASK GEMINI 
 
 @main.route("/ask", methods=["POST"])
 @jwt_required()
@@ -186,6 +235,7 @@ def ask_gem():
 
     try:
         conversation_id = int(conversation_id)
+
     except (ValueError, TypeError):
         return jsonify({"error": "Invalid conversation ID"}), 400
 
@@ -202,21 +252,32 @@ def ask_gem():
     if conversation is None:
         return jsonify({"error": "Conversation not found"}), 404
 
+    # Save the user's message
     new_message = Message(
         conversation_id=conversation_id,
         role="user",
         content=prompt
     )
+
     try:
         db.session.add(new_message)
         db.session.commit()
+
     except Exception:
         db.session.rollback()
-        return jsonify({"error": "Could not save message"}), 500
-    
+
+        return jsonify({
+            "error": "Could not save message"
+        }), 500
+
+    # Generate and stream the assistant's response
     def generate():
 
         for model_name in models:
+
+            # Each model attempt gets a fresh list
+            assistant_chunks = []
+            received_text = False
 
             try:
                 print(f"Trying model: {model_name}", flush=True)
@@ -226,11 +287,23 @@ def ask_gem():
                     contents=prompt
                 )
 
+                # Receive and stream Gemini chunks
                 for chunk in response:
+
                     if chunk.text:
 
-                        print("CHUNK RECEIVED:", chunk.text, flush=True)
+                        received_text = True
 
+                        # Collect text for PostgreSQL
+                        assistant_chunks.append(chunk.text)
+
+                        print(
+                            "CHUNK RECEIVED:",
+                            chunk.text,
+                            flush=True
+                        )
+
+                        # Format chunk as SSE data
                         chunk_text = (
                             chunk.text
                             .replace("\r\n", "\n")
@@ -242,7 +315,39 @@ def ask_gem():
                             for line in chunk_text.split("\n")
                         )
 
+                        # Send chunk to React
                         yield sse_data + "\n\n"
+
+                
+                # Combine all collected chunks into one string.
+                assistant_response = "".join(assistant_chunks)
+
+                # Save the complete assistant response
+                if assistant_response:
+
+                    assistant_message = Message(
+                        conversation_id=conversation_id,
+                        role="assistant",
+                        content=assistant_response
+                    )
+
+                    try:
+                        db.session.add(assistant_message)
+                        db.session.commit()
+
+                    except Exception as e:
+                        db.session.rollback()
+
+                        print(
+                            f"Could not save assistant message: {e}",
+                            flush=True
+                        )
+
+                        yield (
+                            "data: Response generated but could not be saved.\n\n"
+                        )
+
+                        return
 
                 print(
                     f"Model completed: {model_name}",
@@ -258,22 +363,32 @@ def ask_gem():
                     flush=True
                 )
 
-                if e.code in [404, 429, 503]:
+                # Try the next model only if no text was streamed
+                if not received_text and e.code in [404, 429, 503]:
                     continue
 
-                yield "data: Request failed. Please try again.\n\n"
+                yield (
+                    "data: Request failed. Please try again.\n\n"
+                )
+
                 return
 
             except Exception as e:
+
+                db.session.rollback()
 
                 print(
                     f"Unexpected error: {e}",
                     flush=True
                 )
 
-                yield "data: Something went wrong. Please try again.\n\n"
+                yield (
+                    "data: Something went wrong. Please try again.\n\n"
+                )
+
                 return
 
+        # All models failed before producing text
         yield (
             "data: Both AI models are currently unavailable. "
             "Please try again later.\n\n"
@@ -284,8 +399,12 @@ def ask_gem():
         mimetype="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no"
         }
     )
+
+
+#  CREATE CONVERSATION 
 
 @main.route("/conversations", methods=["POST"])
 @jwt_required()
@@ -314,6 +433,9 @@ def create_conversation():
         return jsonify({
             "error": "Could not create conversation"
         }), 500
+
+
+# GET CONVERSATIONS 
 
 @main.route("/conversations", methods=["GET"])
 @jwt_required()
