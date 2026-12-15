@@ -1,6 +1,7 @@
+
 import { useState, useRef, useEffect } from "react";
-import "./App.css";
-import { logoutUser } from "./utils/auth";
+import "../App.css";
+import { logoutUser } from "../utils/auth";
 
 function Chat({ token, onLogout }) {
   const [prompt, setPrompt] = useState("");
@@ -183,13 +184,6 @@ function Chat({ token, onLogout }) {
         <h1>All Rounder</h1>
 
         <button
-          onClick={startNewChat}
-          disabled={isLoading || isLoggingOut}
-        >
-          + New Chat
-        </button>
-
-        <button
           onClick={handleLogout}
           disabled={isLoading || isLoggingOut}
         >
@@ -197,52 +191,73 @@ function Chat({ token, onLogout }) {
         </button>
       </header>
 
-      <main className="chat-container">
-        <div className="messages">
-          {messages.length === 0 && (
-            <p className="welcome">
-              Hello! Ask me anything.
-            </p>
-          )}
+      <div className="main-layout">
 
-          {messages.map((message, index) => (
-            <div
-              key={index}
-              className={`message ${message.role}`}
-            >
-              <strong>
-                {message.role === "user" ? "You" : "AI"}
-              </strong>
-
-              <p>
-                {message.text ||
-                  (message.role === "assistant" && isLoading
-                    ? "Thinking..."
-                    : "")}
-              </p>
-            </div>
-          ))}
-
-          <div ref={messagesEndRef} />
-        </div>
-
-        <form className="input-area" onSubmit={sendMessage}>
-          <input
-            type="text"
-            placeholder="Ask something..."
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            disabled={isLoading || isLoggingOut}
-          />
-
+        <aside className="sidebar">
           <button
-            type="submit"
-            disabled={isLoading || isLoggingOut || !prompt.trim()}
+            className="new-chat-button"
+            onClick={startNewChat}
+            disabled={isLoading || isLoggingOut}
           >
-            {isLoading ? "Generating..." : "Send"}
+            + New Chat
           </button>
-        </form>
-      </main>
+
+          <h3>Recent Conversations</h3>
+
+          <p className="empty-conversations">
+            Your conversations will appear here.
+          </p>
+        </aside>
+
+        <main className="chat-container">
+
+          <div className="messages">
+            {messages.length === 0 && (
+              <p className="welcome">
+                Hello! Ask me anything.
+              </p>
+            )}
+
+            {messages.map((message, index) => (
+              <div
+                key={index}
+                className={`message ${message.role}`}
+              >
+                <strong>
+                  {message.role === "user" ? "You" : "AI"}
+                </strong>
+
+                <p>
+                  {message.text ||
+                    (message.role === "assistant" && isLoading
+                      ? "Thinking..."
+                      : "")}
+                </p>
+              </div>
+            ))}
+
+            <div ref={messagesEndRef} />
+          </div>
+
+          <form className="input-area" onSubmit={sendMessage}>
+            <input
+              type="text"
+              placeholder="Ask something..."
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              disabled={isLoading || isLoggingOut}
+            />
+
+            <button
+              type="submit"
+              disabled={isLoading || isLoggingOut || !prompt.trim()}
+            >
+              {isLoading ? "Generating..." : "Send"}
+            </button>
+          </form>
+
+        </main>
+      </div>
     </div>
   );
 }

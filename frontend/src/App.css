@@ -1,5 +1,5 @@
 
-/* GENERAL*/
+/* GENERAL */
 
 * {
   box-sizing: border-box;
@@ -12,7 +12,7 @@ body {
   color: #f8fafc;
 }
 
-/* MAIN APPLICATION*/
+/* MAIN APPLICATION */
 
 .app {
   width: 100%;
@@ -52,13 +52,62 @@ header button:hover {
   background: #1d4ed8;
 }
 
+/* MAIN LAYOUT */
+
+.main-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 16px;
+}
+
+/* SIDEBAR */
+
+.sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  padding: 18px;
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 16px;
+  overflow-y: auto;
+}
+
+.sidebar .new-chat-button {
+  width: 100%;
+  padding: 12px;
+  border: none;
+  border-radius: 9px;
+  background: #2563eb;
+  color: white;
+  cursor: pointer;
+  font-size: 14px;
+  margin-bottom: 24px;
+}
+
+.sidebar .new-chat-button:hover {
+  background: #1d4ed8;
+}
+
+.sidebar h3 {
+  font-size: 15px;
+  color: #cbd5e1;
+  margin-bottom: 16px;
+}
+
+.empty-conversations {
+  color: #94a3b8;
+  font-size: 13px;
+}
+
 /* CHAT AREA */
 
 .chat-container {
   width: 100%;
-  max-width: 1000px;
-  margin: 0 auto;
+  max-width: none;
+  margin: 0;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -167,9 +216,7 @@ button:disabled {
   cursor: not-allowed;
 }
 
-/* =========================
-   AUTHENTICATION PAGES
-========================= */
+/* AUTHENTICATION PAGES */
 
 .login-container {
   min-height: 100vh;
@@ -227,7 +274,7 @@ button:disabled {
   color: #94a3b8;
 }
 
-/* PASSWORD FIELD WITH EYE ICON */
+/* PASSWORD FIELD */
 
 .password-field {
   position: relative;
@@ -305,8 +352,7 @@ button:disabled {
   margin: 0;
 }
 
-  /* MOBILE RESPONSIVENESS*/
-
+/* MOBILE RESPONSIVENESS */
 
 @media (max-width: 600px) {
   .app {
@@ -315,6 +361,24 @@ button:disabled {
 
   header h1 {
     font-size: 22px;
+  }
+
+  .main-layout {
+    flex-direction: column;
+  }
+
+  .sidebar {
+    width: 100%;
+    max-height: 160px;
+    padding: 12px;
+  }
+
+  .sidebar .new-chat-button {
+    margin-bottom: 8px;
+  }
+
+  .sidebar h3 {
+    margin: 8px 0;
   }
 
   .chat-container {

@@ -2,7 +2,7 @@
 import { useState, useEffect } from "react";
 import Login from "./Login";
 import Signup from "./Signup";
-import Chat from "./Chat";
+import Chat from "./components/Chat";
 import { refreshAccessToken } from "./utils/auth";
 
 function App() {

@@ -458,3 +458,41 @@ def get_conversations():
         }
         for conversation in conversations
     ]), 200
+
+
+
+# GET MESSAGES OF A CONVERSATION
+
+@main.route("/conversations/<int:conversation_id>/messages", methods=["GET"])
+@jwt_required()
+def get_conversation_messages(conversation_id):
+
+    user_id = int(get_jwt_identity())
+
+    conversation = Conversation.query.filter_by(
+        id=conversation_id,
+        user_id=user_id
+    ).first()
+
+    if conversation is None:
+        return jsonify({"error": "Conversation not found"}), 404
+
+    messages = Message.query.filter_by(
+        conversation_id=conversation_id
+    ).order_by(
+        Message.created_at.asc(),
+        Message.id.asc()
+    ).all()
+
+    return jsonify({
+        "conversation_id": conversation_id,
+        "messages": [
+            {
+                "id": message.id,
+                "role": message.role,
+                "content": message.content,
+                "created_at": message.created_at.isoformat()
+            }
+            for message in messages
+        ]
+    }), 200
