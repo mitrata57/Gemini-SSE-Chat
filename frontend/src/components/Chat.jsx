@@ -1,23 +1,92 @@
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useCallback } from "react";
 import "../App.css";
 import { logoutUser } from "../utils/auth";
+import Sidebar from "./Sidebar";
 
 function Chat({ token, onLogout }) {
   const [prompt, setPrompt] = useState("");
   const [messages, setMessages] = useState([]);
+  const [conversations, setConversations] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-
-  const messagesEndRef = useRef(null);
   const [conversationId, setConversationId] = useState(null);
 
+  const messagesEndRef = useRef(null);
+
+  // Fetch conversations from the backend
+  const fetchConversations = useCallback(async () => {
+    try {
+      const response = await fetch(
+        "http://localhost:5000/conversations",
+        {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error("Could not fetch conversations");
+      }
+
+      const data = await response.json();
+      setConversations(data);
+
+    } catch (error) {
+      console.error("Fetch conversations error:", error);
+    }
+  }, [token]);
+
+  // Fetch conversations when Chat loads
+  useEffect(() => {
+    fetchConversations();
+  }, [fetchConversations]);
+
+  // Scroll to the latest message
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
       behavior: "smooth"
     });
   }, [messages]);
 
+  // Load messages when a conversation is selected
+  const loadConversation = async (id) => {
+    if (isLoading) return;
+
+    try {
+      const response = await fetch(
+        `http://localhost:5000/conversations/${id}/messages`,
+        {
+          headers: {
+            Authorization: `Bearer ${token}`
+          }
+        }
+      );
+
+      if (!response.ok) {
+        throw new Error("Could not load conversation");
+      }
+
+      const data = await response.json();
+
+      const loadedMessages = data.messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        text: message.content
+      }));
+
+      setMessages(loadedMessages);
+      setConversationId(id);
+      setPrompt("");
+
+    } catch (error) {
+      console.error("Load conversation error:", error);
+      alert("Could not load conversation.");
+    }
+  };
+
+  // Logout
   const handleLogout = async () => {
     setIsLoggingOut(true);
 
@@ -32,12 +101,14 @@ function Chat({ token, onLogout }) {
     }
   };
 
+  // Send a message
   const sendMessage = async (e) => {
     e.preventDefault();
 
     if (!prompt.trim()) return;
 
     const userPrompt = prompt;
+
     setIsLoading(true);
 
     setMessages((prev) => [
@@ -51,13 +122,14 @@ function Chat({ token, onLogout }) {
     try {
       let currentConversationId = conversationId;
 
+      // Create a conversation if this is a new chat
       if (!currentConversationId) {
         const conversationResponse = await fetch(
           "http://localhost:5000/conversations",
           {
             method: "POST",
             headers: {
-              "Authorization": `Bearer ${token}`
+              Authorization: `Bearer ${token}`
             }
           }
         );
@@ -71,13 +143,17 @@ function Chat({ token, onLogout }) {
         currentConversationId = conversationData.conversation_id;
 
         setConversationId(currentConversationId);
+
+        // Refresh the sidebar after creating a conversation
+        await fetchConversations();
       }
 
+      // Send prompt to Gemini
       const response = await fetch("http://localhost:5000/ask", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
+          Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({
           prompt: userPrompt,
@@ -123,15 +199,6 @@ function Chat({ token, onLogout }) {
       while (true) {
         const { done, value } = await reader.read();
 
-        if (value) {
-          console.log(
-            "Received at:",
-            new Date().toLocaleTimeString(),
-            "Bytes:",
-            value.length
-          );
-        }
-
         buffer += decoder.decode(value || new Uint8Array(), {
           stream: !done
         });
@@ -151,7 +218,7 @@ function Chat({ token, onLogout }) {
       if (buffer.trim()) {
         processEvent(buffer);
       }
-
+      await fetchConversations();
     } catch (error) {
       console.error("Error:", error);
 
@@ -172,6 +239,7 @@ function Chat({ token, onLogout }) {
     }
   };
 
+  // Start a new chat
   const startNewChat = () => {
     setMessages([]);
     setPrompt("");
@@ -192,25 +260,13 @@ function Chat({ token, onLogout }) {
       </header>
 
       <div className="main-layout">
-
-        <aside className="sidebar">
-          <button
-            className="new-chat-button"
-            onClick={startNewChat}
-            disabled={isLoading || isLoggingOut}
-          >
-            + New Chat
-          </button>
-
-          <h3>Recent Conversations</h3>
-
-          <p className="empty-conversations">
-            Your conversations will appear here.
-          </p>
-        </aside>
+        <Sidebar
+          conversations={conversations}
+          onSelectConversation={loadConversation}
+          onNewChat={startNewChat}
+        />
 
         <main className="chat-container">
-
           <div className="messages">
             {messages.length === 0 && (
               <p className="welcome">
@@ -220,7 +276,7 @@ function Chat({ token, onLogout }) {
 
             {messages.map((message, index) => (
               <div
-                key={index}
+                key={message.id ?? index}
                 className={`message ${message.role}`}
               >
                 <strong>
@@ -255,7 +311,6 @@ function Chat({ token, onLogout }) {
               {isLoading ? "Generating..." : "Send"}
             </button>
           </form>
-
         </main>
       </div>
     </div>

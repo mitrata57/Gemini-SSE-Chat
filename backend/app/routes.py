@@ -1,5 +1,6 @@
 
 import os
+from datetime import datetime
 
 from flask import Blueprint, jsonify, request, Response, stream_with_context
 from google import genai
@@ -122,7 +123,7 @@ def login():
     return response, 200
 
 
-#  LOGOUT 
+# LOGOUT
 
 @main.route("/logout", methods=["POST"])
 @jwt_required(refresh=True)
@@ -153,7 +154,7 @@ def logout():
         }), 500
 
 
-# REFRESH TOKEN 
+# REFRESH TOKEN
 
 @main.route("/refresh", methods=["POST"])
 @jwt_required(refresh=True)
@@ -202,7 +203,7 @@ def gen_ref_token():
         }), 500
 
 
-# GEMINI CONFIGURATION 
+# GEMINI CONFIGURATION
 
 api_key = os.getenv("GEMINI_API")
 client = genai.Client(api_key=api_key)
@@ -213,7 +214,7 @@ models = [
 ]
 
 
-#  ASK GEMINI 
+# ASK GEMINI
 
 @main.route("/ask", methods=["POST"])
 @jwt_required()
@@ -252,6 +253,27 @@ def ask_gem():
     if conversation is None:
         return jsonify({"error": "Conversation not found"}), 404
 
+    # Set the title if it is still New Chat
+    if conversation.title == "New Chat":
+
+        first_user_message = Message.query.filter_by(
+            conversation_id=conversation_id,
+            role="user"
+        ).order_by(
+            Message.id.asc()
+        ).first()
+
+        title_source = (
+            first_user_message.content
+            if first_user_message
+            else prompt
+        )
+
+        if len(title_source) > 50:
+            conversation.title = title_source[:47].rstrip() + "..."
+        else:
+            conversation.title = title_source
+
     # Save the user's message
     new_message = Message(
         conversation_id=conversation_id,
@@ -260,6 +282,9 @@ def ask_gem():
     )
 
     try:
+        # Update conversation activity time
+        conversation.updated_at = datetime.utcnow()
+
         db.session.add(new_message)
         db.session.commit()
 
@@ -318,7 +343,6 @@ def ask_gem():
                         # Send chunk to React
                         yield sse_data + "\n\n"
 
-                
                 # Combine all collected chunks into one string.
                 assistant_response = "".join(assistant_chunks)
 
@@ -367,8 +391,31 @@ def ask_gem():
                 if not received_text and e.code in [404, 429, 503]:
                     continue
 
+                # Save any partial response already received
+                if assistant_chunks:
+
+                    assistant_response = "".join(assistant_chunks)
+
+                    try:
+                        assistant_message = Message(
+                            conversation_id=conversation_id,
+                            role="assistant",
+                            content=assistant_response
+                        )
+
+                        db.session.add(assistant_message)
+                        db.session.commit()
+
+                    except Exception as save_error:
+                        db.session.rollback()
+
+                        print(
+                            f"Could not save partial assistant message: {save_error}",
+                            flush=True
+                        )
+
                 yield (
-                    "data: Request failed. Please try again.\n\n"
+                    "data: Response interrupted. Please try again.\n\n"
                 )
 
                 return
@@ -404,7 +451,7 @@ def ask_gem():
     )
 
 
-#  CREATE CONVERSATION 
+# CREATE CONVERSATION
 
 @main.route("/conversations", methods=["POST"])
 @jwt_required()
@@ -435,7 +482,7 @@ def create_conversation():
         }), 500
 
 
-# GET CONVERSATIONS 
+# GET CONVERSATIONS
 
 @main.route("/conversations", methods=["GET"])
 @jwt_required()
@@ -449,6 +496,42 @@ def get_conversations():
         Conversation.updated_at.desc()
     ).all()
 
+    # Fix titles of older conversations still named New Chat
+    titles_updated = False
+
+    for conversation in conversations:
+
+        if conversation.title == "New Chat":
+
+            first_user_message = Message.query.filter_by(
+                conversation_id=conversation.id,
+                role="user"
+            ).order_by(
+                Message.id.asc()
+            ).first()
+
+            if first_user_message:
+
+                title_source = first_user_message.content
+
+                if len(title_source) > 50:
+                    conversation.title = title_source[:47].rstrip() + "..."
+                else:
+                    conversation.title = title_source
+
+                titles_updated = True
+
+    if titles_updated:
+        try:
+            db.session.commit()
+
+        except Exception:
+            db.session.rollback()
+
+            return jsonify({
+                "error": "Could not update conversation titles"
+            }), 500
+
     return jsonify([
         {
             "id": conversation.id,
@@ -458,7 +541,6 @@ def get_conversations():
         }
         for conversation in conversations
     ]), 200
-
 
 
 # GET MESSAGES OF A CONVERSATION

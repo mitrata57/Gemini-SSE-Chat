@@ -397,3 +397,21 @@ button:disabled {
     font-size: 30px;
   }
 }
+
+
+.conversation-item {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  margin-bottom: 8px;
+  text-align: left;
+  color: white;
+  background: transparent;
+  border: none;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.conversation-item:hover {
+  background: #263653;
+}
