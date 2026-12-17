@@ -295,6 +295,28 @@ def ask_gem():
             "error": "Could not save message"
         }), 500
 
+    # Retrieve conversation history
+    previous_messages = Message.query.filter_by(
+        conversation_id=conversation_id
+    ).order_by(
+        Message.created_at.asc(),
+        Message.id.asc()
+    ).all()
+
+    # Convert messages into Gemini's expected format
+    conversation_history = []
+
+    for message in previous_messages:
+
+        role = "model" if message.role == "assistant" else "user"
+
+        conversation_history.append({
+            "role": role,
+            "parts": [
+                {"text": message.content}
+            ]
+        })
+
     # Generate and stream the assistant's response
     def generate():
 
@@ -309,7 +331,7 @@ def ask_gem():
 
                 response = client.models.generate_content_stream(
                     model=model_name,
-                    contents=prompt
+                    contents=conversation_history
                 )
 
                 # Receive and stream Gemini chunks
@@ -343,7 +365,7 @@ def ask_gem():
                         # Send chunk to React
                         yield sse_data + "\n\n"
 
-                # Combine all collected chunks into one string.
+                # Combine all collected chunks into one string
                 assistant_response = "".join(assistant_chunks)
 
                 # Save the complete assistant response
