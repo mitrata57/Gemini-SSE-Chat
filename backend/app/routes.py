@@ -1,7 +1,5 @@
-
 import os
 from datetime import datetime
-
 from flask import Blueprint, jsonify, request, Response, stream_with_context
 from google import genai
 from google.genai import errors
@@ -16,7 +14,7 @@ from flask_jwt_extended import (
     unset_jwt_cookies
 )
 from sqlalchemy.dialects.postgresql import insert
-
+from .extensions import db, limiter
 from .extensions import db
 from .models import User, Conversation, TokenBlocklist, Message
 
@@ -218,6 +216,7 @@ models = [
 
 @main.route("/ask", methods=["POST"])
 @jwt_required()
+#@limiter.limit("2 per minute")
 def ask_gem():
 
     data = request.get_json()
