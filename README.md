@@ -94,7 +94,8 @@ The application currently includes four main models:
 - Gemini API integration with model fallback
 - SSE-based response streaming
 - PostgreSQL database migrations
-
+- Conversation Context
+- Rate Limiting
 
 
 
