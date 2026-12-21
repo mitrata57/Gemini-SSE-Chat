@@ -11,6 +11,7 @@ function Chat({ token, onLogout }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [conversationId, setConversationId] = useState(null);
+  const [rateLimitError, setRateLimitError] = useState("");
 
   const messagesEndRef = useRef(null);
 
@@ -54,6 +55,8 @@ function Chat({ token, onLogout }) {
   const loadConversation = async (id) => {
     if (isLoading) return;
 
+    setRateLimitError("");
+
     try {
       const response = await fetch(
         `http://localhost:5000/conversations/${id}/messages`,
@@ -63,6 +66,13 @@ function Chat({ token, onLogout }) {
           }
         }
       );
+
+      if (response.status === 429) {
+        setRateLimitError(
+          "Too many requests. Please wait a moment before trying again."
+        );
+        return;
+      }
 
       if (!response.ok) {
         throw new Error("Could not load conversation");
@@ -244,6 +254,7 @@ function Chat({ token, onLogout }) {
     setMessages([]);
     setPrompt("");
     setConversationId(null);
+    setRateLimitError("");
   };
 
   return (
@@ -267,6 +278,14 @@ function Chat({ token, onLogout }) {
         />
 
         <main className="chat-container">
+
+          {rateLimitError && (
+            <div className="rate-limit-notice" role="alert">
+              <span className="rate-limit-icon">!</span>
+              <span>{rateLimitError}</span>
+            </div>
+          )}
+
           <div className="messages">
             {messages.length === 0 && (
               <p className="welcome">

@@ -415,3 +415,29 @@ button:disabled {
 .conversation-item:hover {
   background: #263653;
 }
+
+
+.rate-limit-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 16px;
+  padding: 12px 16px;
+  background-color: #fff4e5;
+  border: 1px solid #f5c27a;
+  border-radius: 8px;
+  color: #8a4b08;
+  font-size: 14px;
+}
+
+.rate-limit-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background-color: #f59e0b;
+  color: white;
+  font-weight: bold;
+}
