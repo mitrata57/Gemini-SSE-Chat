@@ -1,3 +1,4 @@
+
 import os
 from datetime import datetime
 from flask import Blueprint, jsonify, request, Response, stream_with_context
@@ -212,6 +213,79 @@ models = [
 ]
 
 
+# SUMMARIZE CONVERSATION
+
+def summarize_conversation(existing_summary, messages):
+
+    summarization_prompt = f"""
+You are a conversation memory assistant.
+
+Your task is to create an updated summary of a conversation.
+
+Previous summary:
+{existing_summary if existing_summary else "No previous summary exists."}
+
+New messages to include:
+"""
+
+    for message in messages:
+
+        summarization_prompt += (
+            f"\n{message.role}: {message.content}"
+        )
+
+    summarization_prompt += """
+
+Create one updated, concise summary that preserves:
+
+- Important facts and information
+- Names and relationships between people
+- User preferences and requirements
+- Decisions and conclusions
+- Important context needed for future questions
+- Unresolved tasks or questions
+
+Do not invent information.
+Do not answer the conversation's questions.
+Preserve the meaning of the previous summary.
+Return only the updated summary.
+"""
+
+    for model_name in models:
+
+        try:
+            print(
+                f"Summarizing conversation using: {model_name}",
+                flush=True
+            )
+
+            response = client.models.generate_content(
+                model=model_name,
+                contents=summarization_prompt
+            )
+
+            if not response.text or not response.text.strip():
+                raise ValueError("Gemini returned an empty summary")
+
+            return response.text.strip()
+
+        except errors.APIError as e:
+
+            print(
+                f"Summarization failed using {model_name}: {e}",
+                flush=True
+            )
+
+            if e.code in [404, 429, 503]:
+                continue
+
+            raise
+
+    raise Exception(
+        "All Gemini models failed to summarize the conversation"
+    )
+
+
 # ASK GEMINI
 
 @main.route("/ask", methods=["POST"])
@@ -252,6 +326,80 @@ def ask_gem():
     if conversation is None:
         return jsonify({"error": "Conversation not found"}), 404
 
+    # Retrieve messages not yet included in the summary
+    unsummarized_messages = Message.query.filter(
+        Message.conversation_id == conversation_id,
+        Message.id > (
+            conversation.summary_through_message_id or 0
+        )
+    ).order_by(
+        Message.id.asc()
+    ).all()
+
+    # Keep all previous messages as the initial context
+    messages_to_summarize = []
+    recent_messages = unsummarized_messages
+    context_messages = unsummarized_messages
+
+    existing_summary = conversation.summary
+
+    # Check whether summarization is needed
+    if len(unsummarized_messages) >= 20:
+
+        # Keep the latest 10 messages unchanged
+        summarize_count = len(unsummarized_messages) - 10
+
+        # Make sure we summarize complete user-assistant turns
+        if summarize_count % 2 != 0:
+            summarize_count -= 1
+
+        messages_to_summarize = unsummarized_messages[:summarize_count]
+
+        recent_messages = unsummarized_messages[summarize_count:]
+
+        if messages_to_summarize:
+
+            try:
+                # Generate an updated summary
+                updated_summary = summarize_conversation(
+                    existing_summary,
+                    messages_to_summarize
+                )
+
+                # Save the updated summary and checkpoint
+                conversation.summary = updated_summary
+
+                conversation.summary_through_message_id = (
+                    messages_to_summarize[-1].id
+                )
+
+                db.session.commit()
+
+                print(
+                    "Conversation summary updated successfully",
+                    flush=True
+                )
+
+                # Use only the recent messages after successful summarization
+                context_messages = recent_messages
+
+            except Exception as e:
+
+                db.session.rollback()
+
+                print(
+                    f"Could not update conversation summary: {e}",
+                    flush=True
+                )
+
+                # Keep the previous summary and all original messages
+                conversation = Conversation.query.filter_by(
+                    id=conversation_id,
+                    user_id=user_id
+                ).first()
+
+                context_messages = unsummarized_messages
+
     # Set the title if it is still New Chat
     if conversation.title == "New Chat":
 
@@ -273,7 +421,7 @@ def ask_gem():
         else:
             conversation.title = title_source
 
-    # Save the user's message
+    # Save the new user's message only after summarization
     new_message = Message(
         conversation_id=conversation_id,
         role="user",
@@ -281,7 +429,6 @@ def ask_gem():
     )
 
     try:
-        # Update conversation activity time
         conversation.updated_at = datetime.utcnow()
 
         db.session.add(new_message)
@@ -294,18 +441,27 @@ def ask_gem():
             "error": "Could not save message"
         }), 500
 
-    # Retrieve conversation history
-    previous_messages = Message.query.filter_by(
-        conversation_id=conversation_id
-    ).order_by(
-        Message.created_at.asc(),
-        Message.id.asc()
-    ).all()
-
-    # Convert messages into Gemini's expected format
+    # Build Gemini conversation history
     conversation_history = []
 
-    for message in previous_messages:
+    # Include the conversation summary as context
+    if conversation.summary:
+
+        conversation_history.append({
+            "role": "user",
+            "parts": [
+                {
+                    "text": (
+                        "Here is a summary of the earlier conversation. "
+                        "Use it as background context for the following messages:\n\n"
+                        + conversation.summary
+                    )
+                }
+            ]
+        })
+
+    # Include previous messages that were not summarized
+    for message in context_messages:
 
         role = "model" if message.role == "assistant" else "user"
 
@@ -315,6 +471,14 @@ def ask_gem():
                 {"text": message.content}
             ]
         })
+
+    # Include the newly saved prompt
+    conversation_history.append({
+        "role": "user",
+        "parts": [
+            {"text": new_message.content}
+        ]
+    })
 
     # Generate and stream the assistant's response
     def generate():

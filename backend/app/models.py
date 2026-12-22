@@ -25,6 +25,8 @@ class Conversation(db.Model):
     user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=False)
     title = db.Column(db.String(200), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    summary = db.Column(db.Text, nullable = True)
+    summary_through_message_id = db.Column(db.Integer , nullable=False)
     updated_at = db.Column(
         db.DateTime,
         default=datetime.utcnow,
