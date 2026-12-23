@@ -1,10 +1,14 @@
 
 import os
+import time
+from itertools import chain
 from datetime import datetime
+
 from flask import Blueprint, jsonify, request, Response, stream_with_context
 from google import genai
 from google.genai import errors
 from werkzeug.security import generate_password_hash, check_password_hash
+
 from flask_jwt_extended import (
     create_access_token,
     create_refresh_token,
@@ -14,9 +18,10 @@ from flask_jwt_extended import (
     get_jwt,
     unset_jwt_cookies
 )
+
 from sqlalchemy.dialects.postgresql import insert
+
 from .extensions import db, limiter
-from .extensions import db
 from .models import User, Conversation, TokenBlocklist, Message
 
 
@@ -213,6 +218,40 @@ models = [
 ]
 
 
+# RETRY GEMINI API CALL
+
+def retry_gemini_call(api_call, max_retries=3):
+
+    retryable_errors = [408, 429, 500, 502, 503, 504]
+
+    for attempt in range(max_retries + 1):
+
+        try:
+            return api_call()
+
+        except errors.APIError as e:
+
+            # Do not retry permanent errors
+            if e.code not in retryable_errors:
+                raise
+
+            # Stop after maximum retries
+            if attempt == max_retries:
+                raise
+
+            # Exponential backoff: 1, 2, 4 seconds
+            wait_time = 2 ** attempt
+
+            print(
+                f"Gemini API error {e.code}. "
+                f"Retrying in {wait_time} seconds. "
+                f"Retry {attempt + 1}/{max_retries}",
+                flush=True
+            )
+
+            time.sleep(wait_time)
+
+
 # SUMMARIZE CONVERSATION
 
 def summarize_conversation(existing_summary, messages):
@@ -251,6 +290,7 @@ Preserve the meaning of the previous summary.
 Return only the updated summary.
 """
 
+    # Try the configured Gemini models
     for model_name in models:
 
         try:
@@ -259,9 +299,12 @@ Return only the updated summary.
                 flush=True
             )
 
-            response = client.models.generate_content(
-                model=model_name,
-                contents=summarization_prompt
+            # Call Gemini with retry support
+            response = retry_gemini_call(
+                lambda: client.models.generate_content(
+                    model=model_name,
+                    contents=summarization_prompt
+                )
             )
 
             if not response.text or not response.text.strip():
@@ -276,7 +319,9 @@ Return only the updated summary.
                 flush=True
             )
 
-            if e.code in [404, 429, 503]:
+            # Try the next model for unavailable model or exhausted
+            # temporary errors
+            if e.code in [404, 408, 429, 500, 502, 503, 504]:
                 continue
 
             raise
@@ -290,7 +335,7 @@ Return only the updated summary.
 
 @main.route("/ask", methods=["POST"])
 @jwt_required()
-#@limiter.limit("2 per minute")
+# @limiter.limit("2 per minute")
 def ask_gem():
 
     data = request.get_json()
@@ -483,6 +528,8 @@ def ask_gem():
     # Generate and stream the assistant's response
     def generate():
 
+        retryable_errors = [408, 429, 500, 502, 503, 504]
+
         for model_name in models:
 
             # Each model attempt gets a fresh list
@@ -492,13 +539,33 @@ def ask_gem():
             try:
                 print(f"Trying model: {model_name}", flush=True)
 
-                response = client.models.generate_content_stream(
-                    model=model_name,
-                    contents=conversation_history
+                # Open the stream and retrieve its first chunk.
+                # This allows retrying errors that happen before
+                # any response text is sent to the user.
+                def open_stream():
+
+                    response = client.models.generate_content_stream(
+                        model=model_name,
+                        contents=conversation_history
+                    )
+
+                    stream_iterator = iter(response)
+
+                    first_chunk = next(stream_iterator, None)
+
+                    return stream_iterator, first_chunk
+
+                stream_iterator, first_chunk = retry_gemini_call(
+                    open_stream
                 )
 
-                # Receive and stream Gemini chunks
-                for chunk in response:
+                # Process the first chunk and the remaining stream
+                chunks = chain(
+                    (first_chunk,) if first_chunk is not None else (),
+                    stream_iterator
+                )
+
+                for chunk in chunks:
 
                     if chunk.text:
 
@@ -573,7 +640,7 @@ def ask_gem():
                 )
 
                 # Try the next model only if no text was streamed
-                if not received_text and e.code in [404, 429, 503]:
+                if not received_text and e.code in retryable_errors + [404]:
                     continue
 
                 # Save any partial response already received
