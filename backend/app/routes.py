@@ -799,7 +799,7 @@ def get_conversations():
 
 @main.route("/conversations/<int:conversation_id>/messages", methods=["GET"])
 @jwt_required()
-@limiter.limit("2 per minute")
+# @limiter.limit("2 per minute")
 def get_conversation_messages(conversation_id):
 
     user_id = int(get_jwt_identity())
